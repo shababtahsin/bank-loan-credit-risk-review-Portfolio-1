@@ -21,7 +21,7 @@ Does the existing credit scoring system adequately differentiate default risk, d
 | Hypothesis | Research Objective | Verdict |
 |---|---|---|
 | H1 — Credit Scoring Integrity | Higher credit scores are associated with lower default rates | NOT SUPPORTED |
-| H2 — Regional Pricing Alignment | Regional interest rates align with observed default risk | NOT SUPPORTED |
+| H2 — Regional Pricing Alignment | Regional interest rates align with observed default risk | CANNOT BE TESTED — only 200 of 36,639 defaulted loans have an interest rate |
 | H3 — Hidden Stress Exposure | Higher LTV ratios are associated with elevated default risk | SUPPORTED |
 
 ## 3. Portfolio KPIs
@@ -116,21 +116,28 @@ Regional average interest rates are compared against observed default rates to a
 
 Risk-based pricing seeks to ensure that lending returns adequately compensate for borrower credit risk.
 
-Comparing regional interest rates and observed default rates helps identify potential pricing inconsistencies requiring further investigation.
+Comparing regional interest rates and observed default rates only works if rates are recorded for both defaulted and performing loans.
 
 #### Business Implications
 
-South records the lowest average interest rate despite having a default rate 4.12 percentage points higher than North.
+Interest rates are missing for 36,439 loans, and every one of those loans defaulted. No performing loan is missing a rate.
 
-The observed regional pricing differences do not closely track default risk.
+| Region | Defaulted Loans | Defaulted Loans With a Rate |
+|---|---:|---:|
+| South | 17,047 | 200 |
+| North | 16,821 | 0 |
+| Central | 2,395 | 0 |
+| North-East | 376 | 0 |
 
-South is particularly relevant because it represents 64,016 loan records.
+The average rates above therefore come almost entirely from loans that did not default. They cannot show whether riskier loans were charged more, so no pricing conclusion is drawn.
 
-A more comprehensive risk-adjusted pricing analysis should control for borrower characteristics, loan characteristics and missing interest-rate observations before recommending pricing changes.
+Default rates do differ by region. South is 4.12 percentage points higher than North.
+
+The next step is to obtain the missing interest rates for defaulted loans and repeat the test.
 
 North-East represents only 0.83% of the portfolio, warranting caution in regional comparisons.
 
-**H2 Verdict: NOT SUPPORTED**
+**H2 Verdict: CANNOT BE TESTED with this dataset**
 
 ---
 
@@ -144,17 +151,22 @@ The dashboard compares default rates and defaulted loan exposure across seven lo
 
 An interactive income-shock parameter estimates loan exposure associated with performing loans whose adjusted debt-to-income ratio exceeds 50%.
 
-The LTV analysis includes 147,599 records passing the project's reliability screening rule and excludes 1,071 records.
+The LTV analysis uses 133,539 records with a real property value and an LTV of 150% or below. It leaves out:
+
+- 15,098 records with no property value, because their LTV would be based on an estimated value.
+- 33 records with an LTV above 150%.
+
+Of the 15,098 records with no property value, 15,096 defaulted. Default rates in this table are therefore lower than the full portfolio rate of 24.64%.
 
 | LTV Band | Observed Default Rate |
 |---|---:|
-| 0–20% | 37.31% |
-| 20–40% | 38.26% |
-| 40–60% | 23.28% |
-| 60–80% | 17.32% |
-| 80–100% | 22.57% |
-| 100–120% | 80.79% |
-| Above 120% through 150% | 99.93% |
+| 0–20% | 16.77% |
+| 20–40% | 15.53% |
+| 40–60% | 13.26% |
+| 60–80% | 12.94% |
+| 80–100% | 19.03% |
+| 100–120% | 61.33% |
+| Above 120% through 150% | 99.38% |
 
 #### Business Relevance
 
@@ -164,9 +176,13 @@ Analysing both measures allows management to investigate concentrations of credi
 
 #### Business Implications
 
-Observed default rates increase substantially above 100% LTV.
+Observed default rates increase substantially above 100% LTV: 64.78% above 100%, against 15.46% at or below 100%.
 
-The 80–100% LTV band contains the largest concentration of screened defaulted loan exposure, approximately $3.69 billion.
+The same pattern holds for the lowest income quarter of borrowers: 79.11% against 23.90%.
+
+H3 is marked as supported when loans above 100% LTV default at least twice as often as the rest, both overall and in the lowest income quarter. This is a project rule, not a lending standard.
+
+The 80–100% LTV band contains the largest concentration of screened defaulted loan exposure, approximately $2.83 billion.
 
 This demonstrates the distinction between default frequency and monetary exposure: the segment with the highest default rate does not necessarily carry the largest total loan exposure.
 
@@ -212,7 +228,7 @@ Senior stakeholders require a consolidated view of portfolio risk without having
 The findings identify three areas requiring management attention:
 
 1. Limited observed credit score differentiation.
-2. Potential inconsistencies between regional pricing and observed default risk.
+2. Missing interest rates on defaulted loans, which prevent a fair regional pricing test.
 3. Elevated default risk and substantial monetary exposure across particular LTV segments.
 
 The dashboard supports the prioritisation of further risk investigations, credit model validation and targeted portfolio monitoring.
@@ -264,7 +280,7 @@ The diagram is a schematic representation of the reviewed Power BI model rather 
 
 Loan purpose, age and occupancy analysis should use the appropriate fact-level attributes rather than assuming these characteristics are uniquely determined by loan type or gender.
 
-Full dimension-key integrity remains subject to further validation.
+Every key in the fact table has a match in its dimension table.
 
 ### Business Value of the Data Model
 
@@ -304,7 +320,7 @@ The data preparation process was designed to preserve the original source record
 - Import the original dataset into a SQL staging table.
 - Standardise categorical fields.
 - Replace selected missing categorical values with Unknown.
-- Impute missing property values using regional medians.
+- Impute missing property values using regional medians, and flag these loans so they are left out of the LTV analysis.
 - Impute missing income using regional medians.
 - Retain missing interest rates and DTI values rather than introducing unsupported estimates.
 - Recalculate loan-to-value ratios.
@@ -316,8 +332,10 @@ The data preparation process was designed to preserve the original source record
 | Validation | Result |
 |---|---:|
 | Total Loan Records | 148,670 |
-| Reliable LTV Records | 147,599 |
-| Unreliable LTV Records | 1,071 |
+| Reliable LTV Records | 133,539 |
+| Property Value Missing | 15,098 |
+| Unreliable LTV Records (above 150%) | 33 |
+| Automated SQL Checks Passed | 14 of 14 |
 
 The full portfolio is retained for headline portfolio analysis.
 
@@ -388,7 +406,7 @@ Investigate the limited observed default-rate differentiation across credit scor
 
 ### Commercial Pricing
 
-Perform risk-adjusted regional pricing analysis before implementing changes to lending rates.
+Record interest rates for defaulted loans, then repeat the regional pricing test before changing any lending rates.
 
 ### Portfolio Risk Monitoring
 
@@ -409,7 +427,7 @@ Maintain documented cleaning decisions, consistent analytical definitions and re
 This project demonstrates how business analytics can support financial decision-making through:
 
 - Identification of potential weaknesses in credit risk segmentation.
-- Investigation of regional pricing inconsistencies.
+- Identification of missing data that prevents a fair regional pricing test.
 - Quantification of observed defaulted loan exposure.
 - Identification of high-risk collateral segments.
 - Interactive borrower affordability sensitivity analysis.
@@ -428,7 +446,7 @@ The project provides decision-support capabilities rather than claiming realised
 | [SQL Analysis](Portfolio_1_SQL_Analysis%20new.sql) | End-to-end T-SQL analysis |
 | [Power BI Dashboard](BankLoanCreditRisk.pbix) | Interactive five-page executive dashboard |
 | [Raw Dataset](data/Loan_Default.csv) | Original source records |
-| [Cleaned Dataset](data/Cleaned%20dataset%20LoanData%20with%20headers.csv) | Cleaned loan records |
+| [Cleaned Dataset](data/p1_Cleaned_LoanData.zip) | Cleaned loan records (zipped CSV) |
 | [Problem Statement](problem_statement.docx) | Business problem and analytical objectives |
 | [Data Dictionary](DATA_DICTIONARY.md) | Field definitions and cleaning methodology |
 | [Key Findings](KEY_FINDINGS.md) | Detailed analytical findings |
@@ -441,8 +459,8 @@ The project provides decision-support capabilities rather than claiming realised
 1. Download the repository files.
 2. Open the SQL script in SQL Server Management Studio.
 3. Update the BULK INSERT directory to match the local dataset location.
-4. Review database and table creation statements before executing against a fresh environment.
-5. Execute the relevant analytical sections.
+4. Run the full script. It creates the `BankLoanCreditRisk` database if needed, and rebuilds the raw and clean tables each time.
+5. Check that the last result shows 14 of 14 checks passed.
 6. Open the PBIX file in Power BI Desktop.
 7. Update Power Query source paths if required.
 8. Compare the SQL and Power BI headline metrics.
@@ -453,13 +471,13 @@ The project provides decision-support capabilities rather than claiming realised
 
 | Attribute | Description |
 |---|---|
-| Source | Kaggle Loan Default Dataset |
+| Source | [Kaggle Loan Default Dataset](https://www.kaggle.com/datasets/yasserh/loan-default-dataset) |
 | Portfolio Year | 2019 |
 | Total Records | 148,670 |
 | Original Columns | 34 |
 | Analytical Domain | Mortgage Lending and Credit Risk |
 
-Dataset redistribution permissions and the original dataset URL should be independently confirmed.
+Check the licence on the Kaggle page before reusing the data.
 
 ---
 
@@ -469,18 +487,19 @@ Dataset redistribution permissions and the original dataset URL should be indepe
 - Historical associations do not establish causation.
 - Observed default rates do not establish individual future default probabilities.
 - Defaulted loan amounts do not represent realised financial losses.
-- Missing interest-rate and DTI observations may influence analytical results.
+- Interest rates are missing for almost all defaulted loans, so H2 cannot be tested. Missing DTI values may influence the income-shock results.
+- Property values are missing for 15,098 loans, almost all defaulted. These loans are left out of the LTV analysis.
 - Regional median imputation may introduce estimation bias.
 - The LTV screening threshold is a project-specific analytical assumption.
-- Regional pricing comparisons do not establish systematic underpricing or discriminatory lending.
+- Regional figures do not establish systematic underpricing or discriminatory lending.
 - Income-shock analysis assumes unchanged debt payments and does not forecast actual defaults.
-- Headline portfolio KPIs were reconciled between SQL and Power BI. Full dimension-key integrity and local execution of the revised SQL script require further verification.
+- Headline KPIs and LTV results were reconciled between SQL Server and Power BI.
 
 ---
 
 ## 16. Executive Conclusion
 
-The analysis identifies limited credit score differentiation, potential regional pricing inconsistencies and elevated observed default risk among high-LTV loan segments.
+The analysis finds limited credit score differentiation and elevated default risk among high-LTV loans. It also shows that regional pricing cannot be tested, because interest rates are missing for almost all defaulted loans.
 
 These findings demonstrate the importance of evaluating credit risk segmentation, pricing alignment and financial vulnerability together rather than treating them as independent business problems.
 
