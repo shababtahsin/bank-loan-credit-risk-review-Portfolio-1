@@ -445,11 +445,7 @@ The project provides decision-support capabilities rather than claiming realised
 |---|---|
 | [SQL Analysis](Portfolio_1_SQL_Analysis%20new.sql) | End-to-end T-SQL analysis |
 | [Power BI Dashboard](BankLoanCreditRisk.pbix) | Interactive five-page executive dashboard |
-| [Raw Dataset](data/Loan_Default.csv) | Original source records |
-| [Cleaned Dataset](data/p1_Cleaned_LoanData.zip) | Cleaned loan records (zipped CSV) |
-| [Problem Statement](problem_statement.docx) | Business problem and analytical objectives |
-| [Data Dictionary](DATA_DICTIONARY.md) | Field definitions and cleaning methodology |
-| [Key Findings](KEY_FINDINGS.md) | Detailed analytical findings |
+| [Raw Dataset](data/Loan_Default.csv) | Original source records. The SQL script builds the clean table from this file |
 | [Dashboard Screenshots](screenshots/) | Power BI dashboard visualisations |
 
 ---
