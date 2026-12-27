@@ -1,3 +1,82 @@
+/* ============================================================
+   BANK LOAN CREDIT RISK & PRICING INTEGRITY REVIEW
+
+   BUSINESS PROBLEM:
+   About 1 in 4 home loans at this bank defaulted (24.64%).
+   The bank wants to know which loans are risky and why.
+
+   THREE QUESTIONS:
+   H1 - Do borrowers with good credit scores default less?
+   H2 - Do regions with more defaults pay higher rates?
+   H3 - Are loans above the house value (LTV over 100%) riskier?
+
+   CONTENTS
+   To jump to a step: press Ctrl + F and type its number, like 4.8
+
+   PART 1 - SETUP AND IMPORT
+     1.1   Create the database
+     1.2   Create the raw table
+     1.3   Load the CSV
+     1.4   Check all 148,670 loans loaded
+
+   PART 2 - DATA CLEANING
+     2.1   First data quality check
+     2.2   Duplicates
+     2.3   Fix region names
+     2.4   Fix text columns
+     2.5   Missing financial values
+     2.6   Missing property values and income
+     2.7   Missing loan terms
+     2.8   Check numbers and recalculate LTV
+     2.9   Credit score and LTV groups
+     2.10  Create the clean table
+
+   PART 3 - EXPLORE THE DATA (EDA)
+     3.1   Loans by region
+     3.2   Total loans and default rate
+     3.3   Money tied to defaulted loans
+     3.4   Average credit score and LTV
+     3.5   Average interest rate, DTI and income
+     3.6   All main KPIs in one table
+
+   PART 4 - ANSWER THE THREE QUESTIONS
+     H1:  4.1   Default rate by credit score
+          4.2   Rank the score groups
+          4.3   Gap between best and worst group
+     H2:  4.4   Interest rate by region and score
+          4.5   Default rate by region
+          4.5b  Can H2 be tested?
+          4.6   Each region against the average
+          4.7   North-East small sample warning
+     H3:  4.8   Default rate by LTV
+          4.9   Defaulted money by LTV
+          4.10  High LTV and low income together
+
+   PART 5 - VIEWS
+     5.1   Credit score view (H1)
+     5.2   Regional pricing view (H2)
+     5.3   Check both views
+
+   PART 6 - STORED PROCEDURE (EXECUTIVE BRIEFING)
+     6.1   Create the procedure
+     6.2   Portfolio overview
+     6.3   H1 result
+     6.4   H2 result
+     6.5   H3 default rate by LTV
+     6.6   What if income falls 10%?
+     6.7   H3 result
+
+   PART 7 - FINAL CHECKS
+     7.1   Check tables, views and procedure exist
+     7.2   Run the executive briefing
+     7.3   Raw table against clean table
+     7.4   Check the cleaning
+     7.5   Check H1
+     7.6   Check H2
+     7.7   Check H3
+     7.8   Check the income test
+     7.9   Final report: 14 checks
+   ============================================================ */
 
 /* ============================================================
    PROJECT: Bank Loan Credit Risk & Pricing Integrity Review
@@ -25,10 +104,9 @@
 USE master;
 GO
 
--- Run only if starting from a clean environment.
--- DROP DATABASE BankLoanCreditRisk;
-
-CREATE DATABASE BankLoanCreditRisk;
+-- Create the database only if it is not there, so the script can be run again.
+IF DB_ID('BankLoanCreditRisk') IS NULL
+    CREATE DATABASE BankLoanCreditRisk;
 GO
 
 USE BankLoanCreditRisk;
@@ -45,6 +123,13 @@ GO
 -- (Keep the original loan information unchanged.)
 -- ============================================================
 
+-- Drop the old copy first, so a second run does not fail.
+DROP TABLE IF EXISTS dbo.Raw_LoanData;
+GO
+
+-- dtir1 is the last column in the file. It is loaded as text and turned
+-- into a number in 1.3, because some copies of the CSV end each row with
+-- a hidden character.
 CREATE TABLE dbo.Raw_LoanData (
     ID                          INT,
     [year]                      INT,
@@ -79,7 +164,7 @@ CREATE TABLE dbo.Raw_LoanData (
     Region                      VARCHAR(20),
     Security_Type               VARCHAR(20),
     Status                      INT,
-    dtir1                       DECIMAL(6,2) NULL
+    dtir1                       VARCHAR(20) NULL
 );
 GO
 
@@ -90,14 +175,25 @@ GO
 -- (Copy the loan dataset into SQL Server.)
 -- ============================================================
 
+-- Change the file path if the CSV is saved somewhere else.
 BULK INSERT dbo.Raw_LoanData
-FROM 'F:\Data analyst IOD\Project 5 Revision\BankLoanProject\Loan_Default.csv'
+FROM 'D:\Institute of Data.Data Analyst\Data analytics\01.FINAL PROJECTS\Portfolio_1_github\github_submit_active\Loan_Default.csv'
 WITH (
     FIRSTROW = 2,
     FIELDTERMINATOR = ',',
-    ROWTERMINATOR = '0x0d0a',
+    ROWTERMINATOR = '0x0a',
     TABLOCK
 );
+GO
+
+-- Remove the hidden character CHAR(13), turn blanks into NULL,
+-- then change dtir1 into a number.
+UPDATE dbo.Raw_LoanData
+SET dtir1 = NULLIF(TRIM(REPLACE(dtir1, CHAR(13), '')), '');
+GO
+
+ALTER TABLE dbo.Raw_LoanData
+ALTER COLUMN dtir1 DECIMAL(6,2) NULL;
 GO
 
 
@@ -412,7 +508,25 @@ GROUP BY Region
 ORDER BY Region;
 
 
--- CHECK 3: Calculate regional median property values and incomes.
+-- CHECK 3: Compare missing values for defaulted and performing loans.
+-- (Is the data missing by chance, or mostly on bad loans?)
+-- Result: 15,096 of 36,639 defaulted loans have no property value.
+--         Only 2 of 112,031 performing loans have none.
+--         36,439 defaulted loans have no interest rate, and 0 performing loans.
+-- Why it matters: the missing values are not random. Filling them in
+-- would make defaults look different from what they really are.
+
+SELECT
+    CASE WHEN Status = 1 THEN 'Defaulted' ELSE 'Performing' END AS Loan_Status,
+    COUNT(*) AS Total_Loans,
+    SUM(CASE WHEN property_value IS NULL THEN 1 ELSE 0 END) AS Missing_Property_Values,
+    SUM(CASE WHEN rate_of_interest IS NULL THEN 1 ELSE 0 END) AS Missing_Interest_Rates
+FROM dbo.Raw_LoanData
+GROUP BY Status
+ORDER BY Status;
+
+
+-- CHECK 4: Calculate regional median property values and incomes.
 
 ;WITH Standardised_Regions AS (
     SELECT
@@ -659,10 +773,10 @@ ORDER BY ID;
 -- and creating borrower risk classifications?
 -- ============================================================
 
--- SAFETY: Prevent accidental replacement of an existing table.
+-- Drop the old copy first. It is rebuilt from the raw table below.
 
-IF OBJECT_ID('dbo.Clean_LoanData', 'U') IS NOT NULL
-    THROW 51000, 'Clean_LoanData already exists.', 1;
+DROP TABLE IF EXISTS dbo.Clean_LoanData;
+GO
 
 
 -- ============================================================
@@ -800,7 +914,10 @@ SELECT
     LTV_clean,
 
     -- Derived Column 2: LTV Reliability
+    -- A loan with no property value has a filled-in (median) value,
+    -- so its LTV is a guess. It is marked and left out of H3.
     CASE
+        WHEN property_value IS NULL THEN 'Property value missing'
         WHEN LTV_clean IS NULL THEN 'Unknown'
         WHEN LTV_clean < 0 THEN 'Unreliable'
         WHEN LTV_clean > 150 THEN 'Unreliable'
@@ -835,6 +952,18 @@ SELECT
 
 INTO dbo.Clean_LoanData
 FROM Calculated_LTV;
+GO
+
+-- Check the LTV reliability groups.
+-- Result: 133,539 Reliable, 15,098 Property value missing, 33 Unreliable
+
+SELECT
+    LTV_reliability_flag,
+    COUNT(*) AS total_loans,
+    SUM(Status) AS defaults
+FROM dbo.Clean_LoanData
+GROUP BY LTV_reliability_flag
+ORDER BY total_loans DESC;
 
 
 
@@ -920,7 +1049,7 @@ SELECT
             WHEN Status = 1 THEN CAST(loan_amount AS BIGINT)
             ELSE 0
             END) AS BIGINT
-    ) AS Total_Loss_Exposure
+    ) AS Defaulted_Loan_Exposure
 FROM dbo.Clean_LoanData;
 
 
@@ -934,8 +1063,10 @@ FROM dbo.Clean_LoanData;
 -- ============================================================
 
 SELECT
-    AVG(Credit_Score) AS Avg_Credit_Score,
-    CAST(AVG(LTV_clean) AS DECIMAL(5,2)) AS Avg_LTV
+    CAST(AVG(CAST(Credit_Score AS DECIMAL(10,2))) AS DECIMAL(10,2)) AS Avg_Credit_Score,
+    -- Real property values only.
+    CAST(AVG(CASE WHEN LTV_reliability_flag = 'Reliable' THEN LTV_clean END)
+        AS DECIMAL(5,2)) AS Avg_LTV
 FROM dbo.Clean_LoanData;
 
 
@@ -977,11 +1108,11 @@ SELECT
                 ELSE 0
             END
         ) AS BIGINT
-    ) AS Total_Loss_Exposure,
+    ) AS Defaulted_Loan_Exposure,
 
-    AVG(Credit_Score) AS Avg_Credit_Score,
+    CAST(AVG(CAST(Credit_Score AS DECIMAL(10,2))) AS DECIMAL(10,2)) AS Avg_Credit_Score,
 
-    CAST(AVG(LTV_clean)
+    CAST(AVG(CASE WHEN LTV_reliability_flag = 'Reliable' THEN LTV_clean END)
         AS DECIMAL(5,2)) AS Avg_LTV,
 
     CAST(AVG(rate_of_interest)
@@ -1229,6 +1360,26 @@ ORDER BY default_rate_pct DESC;
 
 
 -- ============================================================
+-- 4.5b — CAN H2 BE TESTED?
+-- Task: Count how many defaulted loans have an interest rate.
+-- (Check there is enough data before comparing rates and defaults.)
+-- Result: North, Central and North-East have 0. South has 200.
+-- Only 0.55% of all defaulted loans have a rate.
+-- Conclusion: the average rate is almost only from loans that were
+-- repaid, so H2 cannot be tested with this data.
+-- ============================================================
+
+SELECT
+    Region,
+    SUM(Status) AS defaults,
+    SUM(CASE WHEN Status = 1 AND rate_of_interest IS NOT NULL
+        THEN 1 ELSE 0 END) AS defaults_with_rate
+FROM dbo.Clean_LoanData
+GROUP BY Region
+ORDER BY defaults DESC;
+
+
+-- ============================================================
 -- 4.6 — REGIONAL RISK VS PORTFOLIO BENCHMARK
 -- Task: Compare each region against the regional averages.
 -- (See which regions have worse defaults or cheaper rates.)
@@ -1319,6 +1470,10 @@ ORDER BY total_loans;
 -- Among loans with reliable LTV values, how many loans and
 -- defaults belong to each LTV band, and what percentage
 -- of loans defaulted in each band?
+-- Result: 16.77%, 15.53%, 13.26%, 12.94%, 19.03%, 61.33%, 99.38%
+-- Only loans with a real property value are used. That leaves out
+-- 15,098 loans, and 15,096 of them defaulted, so the real default
+-- rate of the whole portfolio (24.64%) is higher than in this table.
 -- ============================================================
 
 SELECT
@@ -1356,12 +1511,12 @@ SELECT
     LTV_band,
     COUNT(*) AS defaulted_loans,
     CAST(SUM(CAST(loan_amount AS BIGINT))
-        AS BIGINT) AS total_loss_exposure,
+        AS BIGINT) AS Defaulted_Loan_Exposure,
     CAST(
         SUM(CAST(loan_amount AS BIGINT)) * 100.0 /
         NULLIF(SUM(SUM(CAST(loan_amount AS BIGINT))) OVER (), 0)
         AS DECIMAL(5,2)
-    ) AS pct_of_total_loss
+    ) AS pct_of_defaulted_exposure
 FROM dbo.Clean_LoanData
 WHERE Status = 1
   AND LTV_reliability_flag = 'Reliable'
@@ -1392,10 +1547,12 @@ ORDER BY
 -- One CTE is necessary because NTILE() must be calculated
 -- before its result can be used in GROUP BY.
 
+-- Many borrowers have the same income. ID breaks the tie, so the
+-- income groups are the same every time the script runs.
 ;WITH IncomeQuartiles AS (
     SELECT
         *,
-        NTILE(4) OVER (ORDER BY income_clean) AS income_quartile
+        NTILE(4) OVER (ORDER BY income_clean, ID) AS income_quartile
     FROM dbo.Clean_LoanData
     WHERE LTV_reliability_flag = 'Reliable'
 )
@@ -1515,6 +1672,12 @@ WITH RegionRisk AS (
             SUM(COUNT(*)) OVER ()
             AS DECIMAL(5,2)) AS pct_of_portfolio,
 
+        -- Share of defaulted loans that have an interest rate.
+        CAST(SUM(CASE WHEN Status = 1 AND rate_of_interest IS NOT NULL
+                 THEN 1 ELSE 0 END) * 100.0 /
+            NULLIF(SUM(Status), 0)
+            AS DECIMAL(5,2)) AS defaults_with_rate_pct,
+
         CASE
             WHEN COUNT(*) < 5000
             THEN 'CAUTION: Small sample'
@@ -1539,6 +1702,7 @@ SELECT
     CAST(R.avg_rate - B.portfolio_avg_rate
         AS DECIMAL(8,4)) AS rate_vs_benchmark,
 
+    R.defaults_with_rate_pct,
     R.sample_flag
 
 FROM RegionRisk R
@@ -1580,10 +1744,10 @@ ORDER BY default_rate_pct DESC;
 
 /* ============================================================
    PROJECT: Bank Loan Credit Risk & Pricing Integrity Review
-   PART 6: EXECUTIVE RISK BRIEFING — FINAL CORRECTED
+   PART 6: EXECUTIVE RISK BRIEFING
 
-   ORIGINAL AUTHOR: Shabab
-   ORIGINAL DATE: 2026-06-20
+   AUTHOR: Shah Tahsin
+   DATE: 2026-06-20
    DATABASE: BankLoanCreditRisk
 
    BUSINESS QUESTION:
@@ -1593,7 +1757,7 @@ ORDER BY default_rate_pct DESC;
    in borrower income, and delivers an executive briefing?
 
    H1: Credit Score Model Integrity
-   H2: Regional Interest Rate Mispricing
+   H2: Regional Interest Rate Mispricing (cannot be tested, see 4.5b)
    H3: Hidden Stress Exposure (High LTV + Low Income)
 
    PROCEDURE: dbo.usp_ExecutiveRiskBriefing
@@ -1663,11 +1827,11 @@ BEGIN
         CAST(SUM(CASE
             WHEN Status = 1 THEN CAST(loan_amount AS BIGINT)
             ELSE 0
-        END) AS BIGINT) AS Total_Loss_Exposure,
+        END) AS BIGINT) AS Defaulted_Loan_Exposure,
 
-        AVG(Credit_Score) AS Avg_Credit_Score,
+        CAST(AVG(CAST(Credit_Score AS DECIMAL(10,2))) AS DECIMAL(10,2)) AS Avg_Credit_Score,
 
-        CAST(AVG(LTV_clean)
+        CAST(AVG(CASE WHEN LTV_reliability_flag = 'Reliable' THEN LTV_clean END)
             AS DECIMAL(5,2)) AS Avg_LTV,
 
         CAST(AVG(rate_of_interest)
@@ -1723,12 +1887,12 @@ BEGIN
 
         CASE
             WHEN COUNT(*) < 2
-              OR COUNT(default_rate_pct) <> COUNT(*)
+              OR COUNT(default_rate_pct) < COUNT(*)
             THEN 'H1 INCONCLUSIVE: Insufficient valid score bands'
 
             WHEN MAX(default_rate_pct) -
                  MIN(default_rate_pct) < 5
-            THEN 'H1 FLAGGED: Default-rate spread below 5pp; model requires further validation'
+            THEN 'H1 NOT SUPPORTED: Default-rate spread below 5pp; model requires further validation'
 
             ELSE 'H1 NOT FLAGGED: Spread at least 5pp; predictive power remains unverified'
 
@@ -1759,6 +1923,7 @@ BEGIN
         default_rate_pct,
         default_vs_benchmark,
         rate_vs_benchmark,
+        defaults_with_rate_pct,
         sample_flag
 
     FROM dbo.vw_RegionalPricingRisk
@@ -1778,7 +1943,7 @@ BEGIN
     -- ========================================================
 
     SELECT
-        S.Region AS underpriced_region,
+        S.Region AS region_under_review,
         S.avg_rate AS its_rate,
         S.default_rate_pct AS its_default_pct,
 
@@ -1795,10 +1960,14 @@ BEGIN
               OR N.default_rate_pct IS NULL
             THEN 'H2 INCONCLUSIVE: Missing regional metrics'
 
+            -- Too few defaulted loans have a rate, so the comparison is not fair.
+            WHEN S.defaults_with_rate_pct < 50
+              OR N.defaults_with_rate_pct < 50
+            THEN 'H2 CANNOT BE TESTED: Most defaulted loans have no interest rate'
             WHEN S.avg_rate < N.avg_rate
              AND S.default_rate_pct > N.default_rate_pct
 
-            THEN 'H2 FLAGGED: South charges less but defaults more than North; investigate risk-adjusted pricing'
+            THEN 'H2 NOT SUPPORTED: South has a lower rate but higher default rate than North; investigate risk-adjusted pricing'
 
             ELSE 'H2 NOT FLAGGED: Specified pricing-risk pattern not observed'
 
@@ -1843,7 +2012,7 @@ BEGIN
         CAST(SUM(CASE
             WHEN Status = 1 THEN CAST(loan_amount AS BIGINT)
             ELSE 0
-        END) AS BIGINT) AS loss_exposure
+        END) AS BIGINT) AS defaulted_loan_exposure
 
     FROM dbo.Clean_LoanData
 
@@ -1873,6 +2042,7 @@ BEGIN
     -- how many currently performing loans move from
     -- a DTI of 50% or less to a stressed DTI above 50%,
     -- and how much loan principal is associated with them?
+    -- Also report all post-shock exposure above 50% DTI (Power BI definition).
     -- ========================================================
 
     SELECT
@@ -1890,7 +2060,12 @@ BEGIN
              AND dtir1 * (100.0 / (100.0 - @IncomeShockPct)) > 50
             THEN CAST(loan_amount AS BIGINT)
             ELSE 0
-        END) AS BIGINT) AS at_risk_exposure,
+        END) AS BIGINT) AS newly_at_risk_exposure,
+
+        SUM(CASE
+            WHEN dtir1 * (100.0 / (100.0 - @IncomeShockPct)) > 50
+            THEN CAST(loan_amount AS BIGINT) ELSE 0
+        END) AS at_risk_exposure,
 
         CAST(@IncomeShockPct AS VARCHAR(20))
             + '% income shock applied' AS scenario
@@ -1911,10 +2086,12 @@ BEGIN
     --  default at exceptionally high rates.)
     -- Business Question:
     -- Among borrowers with reliable LTV values,
-    -- does the lowest income quartile contain high-LTV
-    -- loans (above 100%) with a default rate above 75%,
-    -- and is the overall high-LTV default rate also
-    -- above the same threshold?
+    -- do loans above 100% LTV default at least twice as often
+    -- as loans at or below 100% LTV, and is that also true
+    -- inside the lowest income quartile?
+    -- Result: 64.78% against 15.46% for all incomes,
+    --         and 79.11% against 23.90% for the lowest incomes.
+    -- "Twice as often" is my own rule, not a banking standard.
     -- ========================================================
 
     -- One CTE:
@@ -1928,7 +2105,7 @@ BEGIN
             LTV_band,
             income_clean,
             NTILE(4) OVER (
-                ORDER BY income_clean
+                ORDER BY income_clean, ID
             ) AS income_quartile
 
         FROM dbo.Clean_LoanData
@@ -1953,18 +2130,32 @@ BEGIN
             WHEN AVG(CASE
                 WHEN LTV_band IN ('100-120', '>120')
                 THEN CAST(Status AS DECIMAL(5,2))
-            END) > 0.75
-
+            END) >= 2 * AVG(CASE
+                WHEN LTV_band NOT IN ('100-120', '>120')
+                THEN CAST(Status AS DECIMAL(5,2))
+            END)
              AND AVG(CASE
                 WHEN LTV_band IN ('100-120', '>120')
                  AND income_quartile = 1
                 THEN CAST(Status AS DECIMAL(5,2))
-            END) > 0.75
+            END) >= 2 * AVG(CASE
+                WHEN LTV_band NOT IN ('100-120', '>120')
+                 AND income_quartile = 1
+                THEN CAST(Status AS DECIMAL(5,2))
+            END)
 
-            THEN 'H3 FLAGGED: High-LTV loans and the lowest-income high-LTV subgroup both exceed 75% default'
+            THEN 'H3 SUPPORTED: Loans above 100% LTV default at least twice as often, also in the lowest income group'
 
-            ELSE 'H3 NOT FLAGGED: Combined high-LTV and low-income threshold conditions not met'
+            ELSE 'H3 NOT SUPPORTED for the lowest income group'
 
+        END AS H3_income_subgroup_assessment,
+        CASE
+            WHEN COUNT(CASE WHEN LTV_band IN ('100-120', '>120') THEN 1 END) = 0
+            THEN 'H3 INCONCLUSIVE'
+            WHEN AVG(CASE WHEN LTV_band IN ('100-120', '>120') THEN CAST(Status AS DECIMAL(5,2)) END)
+              >= 2 * AVG(CASE WHEN LTV_band NOT IN ('100-120', '>120') THEN CAST(Status AS DECIMAL(5,2)) END)
+            THEN 'H3 SUPPORTED: Elevated observed default risk above 100% LTV'
+            ELSE 'H3 NOT SUPPORTED: High-LTV loans do not default at least twice as often'
         END AS H3_verdict
 
     FROM IncomeQuartiles;
@@ -1975,19 +2166,19 @@ GO
 
 
 -- ============================================================
--- END OF PART 6 — FINAL CORRECTED RECONSTRUCTION
+-- END OF PART 6
 -- ============================================================
 
 /* ============================================================
    PROJECT: Bank Loan Credit Risk & Pricing Integrity Review
-   PART 7: FINAL EXECUTION & VALIDATION — CORRECTED
+   PART 7: FINAL EXECUTION & VALIDATION
 
-   ORIGINAL AUTHOR: Shabab
-   ORIGINAL DATE: 2026-06-20
+   AUTHOR: Shah Tahsin
+   DATE: 2026-06-20
    DATABASE: BankLoanCreditRisk
 
    BUSINESS QUESTION:
-   Can the bank execute its corrected executive risk
+   Can the bank execute its executive risk
    briefing using a 10% income shock, verify all eight
    reporting outputs, and independently reconcile the
    loan population, cleaning results, H1, H2 and H3?
@@ -2037,10 +2228,10 @@ IF OBJECT_ID('dbo.usp_ExecutiveRiskBriefing', 'P') IS NULL
 
 -- ============================================================
 -- 7.2 — EXECUTE EXECUTIVE RISK BRIEFING
--- Task: Run the corrected procedure with a 10% income shock.
+-- Task: Run the procedure with a 10% income shock.
 -- (Generate the bank's complete executive risk report.)
 -- Business Question:
--- What does the bank's corrected executive briefing
+-- What does the bank's executive briefing
 -- reveal about its portfolio and all three hypotheses?
 -- ============================================================
 
@@ -2121,15 +2312,15 @@ SELECT
          THEN 'PASS' ELSE 'REVIEW' END
 
 FROM (
-    SELECT ID FROM dbo.Raw_LoanData
-    EXCEPT
-    SELECT ID FROM dbo.Clean_LoanData
+    SELECT R.ID FROM dbo.Raw_LoanData R
+    LEFT JOIN dbo.Clean_LoanData C ON R.ID = C.ID
+    WHERE C.ID IS NULL
 
     UNION ALL
 
-    SELECT ID FROM dbo.Clean_LoanData
-    EXCEPT
-    SELECT ID FROM dbo.Raw_LoanData
+    SELECT C.ID FROM dbo.Clean_LoanData C
+    LEFT JOIN dbo.Raw_LoanData R ON C.ID = R.ID
+    WHERE R.ID IS NULL
 ) AS ID_Differences;
 
 
@@ -2247,6 +2438,8 @@ WHERE LTV_clean IS NULL
 
 
 -- Check 11: LTV reliability classification.
+-- The raw table shows which property values were really missing.
+
 INSERT INTO #Final_Audit
 SELECT
     'LTV reliability classification',
@@ -2254,14 +2447,16 @@ SELECT
     '0 incorrect flags',
     CASE WHEN COUNT(*) = 0
          THEN 'PASS' ELSE 'REVIEW' END
-
-FROM dbo.Clean_LoanData
-
-WHERE LTV_reliability_flag <>
-    CASE WHEN LTV_clean > 150
+FROM dbo.Clean_LoanData C
+INNER JOIN dbo.Raw_LoanData R
+    ON C.ID = R.ID
+WHERE C.LTV_reliability_flag <>
+    CASE WHEN R.property_value IS NULL
+         THEN 'Property value missing'
+         WHEN C.LTV_clean > 150
          THEN 'Unreliable'
          ELSE 'Reliable' END
-   OR LTV_reliability_flag IS NULL;
+   OR C.LTV_reliability_flag IS NULL;
 
 
 -- Check 12: Credit-score classifications.
@@ -2309,6 +2504,7 @@ SELECT
          THEN 'PASS' ELSE 'REVIEW' END
 
 FROM (
+    (
     SELECT
         credit_score_band,
         COUNT(*) AS total_loans,
@@ -2326,9 +2522,11 @@ FROM (
         defaults,
         default_rate_pct
     FROM dbo.vw_CreditScoreModelIntegrity
+    )
 
     UNION ALL
 
+    (
     SELECT
         credit_score_band,
         total_loans,
@@ -2346,6 +2544,7 @@ FROM (
             AS DECIMAL(5,2)) AS default_rate_pct
     FROM dbo.Clean_LoanData
     GROUP BY credit_score_band
+    )
 ) AS H1_Differences;
 
 
@@ -2357,12 +2556,12 @@ SELECT
 
     CASE
         WHEN COUNT(*) < 2
-          OR COUNT(default_rate_pct) <> COUNT(*)
+          OR COUNT(default_rate_pct) < COUNT(*)
         THEN 'H1 INCONCLUSIVE'
 
         WHEN MAX(default_rate_pct) -
              MIN(default_rate_pct) < 5
-        THEN 'H1 FLAGGED: Limited observed risk separation'
+        THEN 'H1 NOT SUPPORTED: Limited observed risk separation'
 
         ELSE 'H1 NOT FLAGGED: Further model validation required'
     END AS Independent_H1_Assessment
@@ -2396,6 +2595,7 @@ SELECT
          THEN 'PASS' ELSE 'REVIEW' END
 
 FROM (
+    (
     SELECT
         Region,
         COUNT(*) AS total_loans,
@@ -2417,9 +2617,11 @@ FROM (
         avg_rate,
         pct_of_portfolio
     FROM dbo.vw_RegionalPricingRisk
+    )
 
     UNION ALL
 
+    (
     SELECT
         Region,
         total_loans,
@@ -2441,6 +2643,7 @@ FROM (
             AS DECIMAL(5,2)) AS pct_of_portfolio
     FROM dbo.Clean_LoanData
     GROUP BY Region
+    )
 ) AS H2_Differences;
 
 
@@ -2462,9 +2665,13 @@ SELECT
           OR N.default_rate_pct IS NULL
         THEN 'H2 INCONCLUSIVE: Missing regional metrics'
 
+        -- Too few defaulted loans have a rate, so the comparison is not fair.
+        WHEN S.defaults_with_rate_pct < 50
+          OR N.defaults_with_rate_pct < 50
+        THEN 'H2 CANNOT BE TESTED: Most defaulted loans have no interest rate'
         WHEN S.avg_rate < N.avg_rate
          AND S.default_rate_pct > N.default_rate_pct
-        THEN 'H2 FLAGGED: Pricing-risk pattern observed'
+        THEN 'H2 NOT SUPPORTED: Pricing-risk pattern observed'
 
         ELSE 'H2 NOT FLAGGED'
     END AS Independent_H2_Assessment
@@ -2482,15 +2689,15 @@ LEFT JOIN dbo.vw_RegionalPricingRisk N
 
 -- ============================================================
 -- 7.7 — VERIFY H3: HIGH-LTV AND LOW-INCOME RISK
--- Task: Independently calculate the corrected H3 verdict.
+-- Task: Independently calculate the H3 verdict.
 -- (Check the default rate for low-income, high-LTV borrowers.)
 -- Business Question:
--- Do both the overall high-LTV population and the
--- lowest-income high-LTV subgroup exceed 75% defaults?
+-- Do loans above 100% LTV default at least twice as often as
+-- loans at or below 100%, overall and for the lowest incomes?
 -- ============================================================
 
 -- Use the same eligible population and quartile definition
--- as the corrected Part 6.
+-- as Part 6.
 
 ;WITH IncomeQuartiles AS (
     SELECT
@@ -2499,7 +2706,7 @@ LEFT JOIN dbo.vw_RegionalPricingRisk N
         income_clean,
 
         NTILE(4) OVER (
-            ORDER BY income_clean
+            ORDER BY income_clean, ID
         ) AS income_quartile
 
     FROM dbo.Clean_LoanData
@@ -2546,17 +2753,23 @@ SELECT
         WHEN AVG(CASE
             WHEN LTV_band IN ('100-120', '>120')
             THEN CAST(Status AS DECIMAL(5,2))
-        END) > 0.75
-
+        END) >= 2 * AVG(CASE
+            WHEN LTV_band NOT IN ('100-120', '>120')
+            THEN CAST(Status AS DECIMAL(5,2))
+        END)
          AND AVG(CASE
             WHEN LTV_band IN ('100-120', '>120')
              AND income_quartile = 1
             THEN CAST(Status AS DECIMAL(5,2))
-        END) > 0.75
+        END) >= 2 * AVG(CASE
+            WHEN LTV_band NOT IN ('100-120', '>120')
+             AND income_quartile = 1
+            THEN CAST(Status AS DECIMAL(5,2))
+        END)
 
-        THEN 'H3 FLAGGED: Both high-LTV conditions exceed 75%'
+        THEN 'H3 SUPPORTED: Both high-LTV groups default at least twice as often'
 
-        ELSE 'H3 NOT FLAGGED'
+        ELSE 'H3 NOT SUPPORTED'
     END AS Independent_H3_Assessment
 
 FROM IncomeQuartiles;
@@ -2598,7 +2811,12 @@ SELECT
          AND dtir1 * (100.0 / (100.0 - @IncomeShockPct)) > 50
         THEN CAST(loan_amount AS BIGINT)
         ELSE 0
-    END) AS BIGINT) AS Newly_At_Risk_Exposure
+    END) AS BIGINT) AS Newly_At_Risk_Exposure,
+
+    SUM(CASE
+        WHEN dtir1 * (100.0 / (100.0 - @IncomeShockPct)) > 50
+        THEN CAST(loan_amount AS BIGINT) ELSE 0
+    END) AS At_Risk_Exposure_PowerBI
 
 FROM dbo.Clean_LoanData
 
@@ -2665,6 +2883,5 @@ FROM #Final_Audit;
 
 
 -- ============================================================
--- END OF PART 7 — CORRECTED RECONSTRUCTION
+-- END OF PART 7
 -- ============================================================
- 
